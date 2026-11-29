@@ -32,36 +32,58 @@
       <button id="settingsBtn" class="icon-btn" aria-label="設定">設定</button>
     </header>
 
+    <!-- 1. 時刻・天気のカード -->
     <section class="cards">
-      <article class="card" id="card-pitt">
-        <h2>ピッツバーグ</h2>
-        <div class="time" id="time-pitt">--:--</div>
-        <div class="date" id="date-pitt">--</div>
-        <div class="daytype" id="daytype-pitt"></div>
+      <article class="card" id="card-us">
+        <h2 id="name-us">ピッツバーグ</h2>
+        <div class="timerow">
+          <div class="time" id="time-us">--:--</div>
+          <span class="sun" id="sun-us" role="img" aria-label=""></span>
+        </div>
+        <div class="date" id="date-us">--</div>
+        <div class="daytype" id="daytype-us"></div>
         <div class="weather">
-          <div class="temp" id="temp-pitt">--°C</div>
-          <div class="wlabel" id="wlabel-pitt">取得中</div>
-          <div class="range" id="range-pitt"></div>
-          <div class="tomorrow" id="tomorrow-pitt"></div>
+          <div class="temp" id="temp-us">--°C</div>
+          <div class="wlabel" id="wlabel-us">取得中</div>
+          <div class="range" id="range-us"></div>
+          <div class="wind" id="wind-us"></div>
+          <div class="tomorrow" id="tomorrow-us"></div>
         </div>
       </article>
 
-      <article class="card" id="card-himeji">
-        <h2>姫路</h2>
-        <div class="time" id="time-himeji">--:--</div>
-        <div class="date" id="date-himeji">--</div>
-        <div class="daytype" id="daytype-himeji"></div>
+      <article class="card" id="card-jp">
+        <h2 id="name-jp">姫路</h2>
+        <div class="timerow">
+          <div class="time" id="time-jp">--:--</div>
+          <span class="sun" id="sun-jp" role="img" aria-label=""></span>
+        </div>
+        <div class="date" id="date-jp">--</div>
+        <div class="daytype" id="daytype-jp"></div>
         <div class="weather">
-          <div class="temp" id="temp-himeji">--°C</div>
-          <div class="wlabel" id="wlabel-himeji">取得中</div>
-          <div class="range" id="range-himeji"></div>
-          <div class="tomorrow" id="tomorrow-himeji"></div>
+          <div class="temp" id="temp-jp">--°C</div>
+          <div class="wlabel" id="wlabel-jp">取得中</div>
+          <div class="range" id="range-jp"></div>
+          <div class="wind" id="wind-jp"></div>
+          <div class="tomorrow" id="tomorrow-jp"></div>
         </div>
       </article>
     </section>
 
+    <!-- 2. 時差コメント -->
     <p class="diff" id="diff"></p>
 
+    <!-- 3. 次の平日の祝日 / イベントカウントダウン -->
+    <section class="info">
+      <h2>次の平日の祝日</h2>
+      <ul class="rows" id="holidayList">
+        <li id="hol-us"></li>
+        <li id="hol-jp"></li>
+      </ul>
+      <h2 class="subh">イベントまでの日数</h2>
+      <ul class="rows" id="eventCountdown"></ul>
+    </section>
+
+    <!-- 4. 電話しやすい時間帯 -->
     <section class="call">
       <h2>電話しやすい時間帯</h2>
       <p class="status" id="callStatus">計算中</p>
@@ -70,8 +92,8 @@
         <div class="timeline" id="timeline"></div>
         <div class="marker" id="marker"></div>
       </div>
-      <div class="axis" id="axisPitt"></div>
-      <div class="axis" id="axisHimeji"></div>
+      <div class="axis" id="axisUs"></div>
+      <div class="axis" id="axisJp"></div>
       <p class="legend"><span class="sw good"></span>電話しやすい <span class="sw bad"></span>どちらかが夜間・早朝</p>
       <p class="hint" id="rangeHint"></p>
     </section>
@@ -81,36 +103,72 @@
 
   <section id="settingsPanel" class="panel" hidden>
     <div class="panel-inner">
-      <h2>表示モード</h2>
-      <div class="seg" role="radiogroup" aria-label="表示モード">
-        <label><input type="radio" name="theme" value="light" id="themeLight"><span>ブライト</span></label>
-        <label><input type="radio" name="theme" value="dark" id="themeDark"><span>ダーク</span></label>
+      <div class="panel-body">
+        <h2>表示モード</h2>
+        <div class="seg" role="radiogroup" aria-label="表示モード">
+          <label><input type="radio" name="theme" value="light" id="themeLight"><span>ブライト</span></label>
+          <label><input type="radio" name="theme" value="dark" id="themeDark"><span>ダーク</span></label>
+        </div>
+        <p class="hint">選ぶとすぐに切り替わり、次回以降も保たれます。</p>
+
+        <h2 class="sec">都市</h2>
+        <div class="cityrow">
+          <span class="clabel">アメリカ側</span>
+          <span class="cname" id="cityName-us"></span>
+          <button type="button" class="cityBtn" data-country="us">変更</button>
+        </div>
+        <div class="cityrow">
+          <span class="clabel">日本側</span>
+          <span class="cname" id="cityName-jp"></span>
+          <button type="button" class="cityBtn" data-country="jp">変更</button>
+        </div>
+        <div id="citySearch" hidden>
+          <p class="hint" id="citySearchTitle"></p>
+          <div class="searchrow">
+            <input type="search" id="cityQuery" autocomplete="off" autocapitalize="off">
+            <button type="button" id="citySearchBtn">検索</button>
+          </div>
+          <ul class="results" id="cityResults"></ul>
+          <p class="hint" id="cityMsg"></p>
+          <button type="button" id="cityCancel">検索をやめる</button>
+        </div>
+        <p class="hint">選べるのは、アメリカと日本の都市のみです。選ぶとすぐに切り替わります。</p>
+
+        <h2 class="sec">電話してよい時間</h2>
+        <p class="hint">各地域のカレンダーで「平日」か「土日祝日」かを判定し、その地域の時間帯を使います。両方の地域で条件に入る時間が「電話しやすい」時間です。</p>
+        <table class="hours">
+          <thead>
+            <tr><th></th><th>平日</th><th>土日祝日</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th id="rowLabel-us">アメリカ</th>
+              <td><input type="number" inputmode="numeric" id="usWorkStart" min="0" max="23" step="1"> 〜 <input type="number" inputmode="numeric" id="usWorkEnd" min="1" max="24" step="1"></td>
+              <td><input type="number" inputmode="numeric" id="usOffStart" min="0" max="23" step="1"> 〜 <input type="number" inputmode="numeric" id="usOffEnd" min="1" max="24" step="1"></td>
+            </tr>
+            <tr>
+              <th id="rowLabel-jp">日本</th>
+              <td><input type="number" inputmode="numeric" id="jpWorkStart" min="0" max="23" step="1"> 〜 <input type="number" inputmode="numeric" id="jpWorkEnd" min="1" max="24" step="1"></td>
+              <td><input type="number" inputmode="numeric" id="jpOffStart" min="0" max="23" step="1"> 〜 <input type="number" inputmode="numeric" id="jpOffEnd" min="1" max="24" step="1"></td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="hint">単位は「時」(開始は0〜23、終了は1〜24)。この項目は、下の「保存」を押すと反映されます。</p>
+        <p class="hint">祝日の扱い: 日本は国民の祝日(振替休日・国民の休日を含む)。アメリカは、元日・聖金曜日(復活祭前の金曜)・メモリアルデー・独立記念日・レイバーデー・感謝祭・感謝祭の翌日・12/24・12/25のみです。</p>
+
+        <h2 class="sec">イベント</h2>
+        <p class="hint">帰国日・誕生日・記念日などを登録します。「毎年」にチェックを入れると、毎年同じ日までを数えます。追加・削除はすぐ反映されます。</p>
+        <ul class="evlist" id="eventList"></ul>
+        <div class="evform">
+          <input type="text" id="evName" maxlength="20" placeholder="名前(例: 帰国)">
+          <input type="date" id="evDate">
+          <label class="yearly"><input type="checkbox" id="evYearly"> 毎年</label>
+          <button type="button" id="evAdd">追加</button>
+        </div>
+        <p class="error" id="evError"></p>
+
+        <p class="error" id="settingsError"></p>
       </div>
-      <p class="hint">選ぶとすぐに切り替わり、次回以降も保たれます。</p>
-
-      <h2 class="sec">電話してよい時間</h2>
-      <p class="hint">各地域のカレンダーで「平日」か「土日祝日」かを判定し、その地域の時間帯を使います。両方の地域で条件に入る時間が「電話しやすい」時間です。</p>
-      <table class="hours">
-        <thead>
-          <tr><th></th><th>平日</th><th>土日祝日</th></tr>
-        </thead>
-        <tbody>
-          <tr>
-            <th>ピッツバーグ</th>
-            <td><input type="number" inputmode="numeric" id="pittWorkStart" min="0" max="23" step="1"> 〜 <input type="number" inputmode="numeric" id="pittWorkEnd" min="1" max="24" step="1"></td>
-            <td><input type="number" inputmode="numeric" id="pittOffStart" min="0" max="23" step="1"> 〜 <input type="number" inputmode="numeric" id="pittOffEnd" min="1" max="24" step="1"></td>
-          </tr>
-          <tr>
-            <th>姫路</th>
-            <td><input type="number" inputmode="numeric" id="himejiWorkStart" min="0" max="23" step="1"> 〜 <input type="number" inputmode="numeric" id="himejiWorkEnd" min="1" max="24" step="1"></td>
-            <td><input type="number" inputmode="numeric" id="himejiOffStart" min="0" max="23" step="1"> 〜 <input type="number" inputmode="numeric" id="himejiOffEnd" min="1" max="24" step="1"></td>
-          </tr>
-        </tbody>
-      </table>
-      <p class="hint">単位は「時」(開始は0〜23、終了は1〜24)。</p>
-      <p class="hint">祝日の扱い: 日本は国民の祝日(振替休日・国民の休日を含む)。アメリカは、元日・聖金曜日(復活祭前の金曜)・メモリアルデー・独立記念日・レイバーデー・感謝祭・感謝祭の翌日・12/24・12/25のみです。</p>
-
-      <p class="error" id="settingsError"></p>
       <div class="buttons">
         <button id="saveBtn" class="primary">保存</button>
         <button id="resetBtn">時間を初期値に戻す</button>

@@ -1,7 +1,7 @@
 'use strict';
 
 // アプリの中身を更新したら、このバージョン番号を上げると、スマホ側のキャッシュが入れ替わります
-const CACHE = 'family-clock-v2';
+const CACHE = 'family-clock-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -29,7 +29,7 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   const url = new URL(req.url);
-  // 天気API など外部へのアクセスはキャッシュせず、そのまま通す
+  // 天気API・都市検索など外部へのアクセスはキャッシュせず、そのまま通す
   if (req.method !== 'GET' || url.origin !== self.location.origin) return;
 
   // 保存済みを先に返しつつ、裏で最新版を取得して次回に反映する

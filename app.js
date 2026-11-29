@@ -1,22 +1,41 @@
 'use strict';
 
 /* ============================================================
-   家族時計(v2): 時刻・気温・電話しやすい時間帯(平日/土日祝日別)・表示モード
-   ・予定データは扱いません(段階2で検討)
-   ・気温は Open-Meteo(無料・登録不要)から、あなたのスマホが直接取得します
+   家族時計(v3)
+   ・時刻、昼夜マーク、気温・風速
+   ・次の平日の祝日(日本・アメリカ)、イベントカウントダウン
+   ・電話しやすい時間帯(平日 / 土日祝日別)
+   ・表示モード(ブライト / ダーク)、都市の変更(日本・アメリカの都市のみ)
+   ・予定データは扱いません
+   ・気温と都市検索は Open-Meteo(無料・登録不要)から、あなたのスマホが直接取得します
    ============================================================ */
 
-const PLACES = {
-  pitt:   { name: 'ピッツバーグ', tz: 'America/New_York', lat: 40.4406, lon: -79.9959 },
-  himeji: { name: '姫路',         tz: 'Asia/Tokyo',       lat: 34.8151, lon: 134.6853 }
+const KEYS = ['us', 'jp'];
+const COUNTRY = {
+  us: { label: 'アメリカ', code: 'US' },
+  jp: { label: '日本',     code: 'JP' }
 };
+
+// 初期の都市(設定で変更できます)
+const DEFAULT_PLACES = {
+  us: { name: 'ピッツバーグ', admin: 'ペンシルベニア州', tz: 'America/New_York', lat: 40.4406, lon: -79.9959 },
+  jp: { name: '姫路',         admin: '兵庫県',           tz: 'Asia/Tokyo',       lat: 34.8151, lon: 134.6853 }
+};
+
+// 現在の都市(設定で変わるので、書き換え可能にしてある)
+const PLACES = {
+  us: Object.assign({}, DEFAULT_PLACES.us),
+  jp: Object.assign({}, DEFAULT_PLACES.jp)
+};
+function setPlace(key, place) { PLACES[key] = Object.assign({}, place); }
 
 // Work = 平日、Off = 土日祝日。時間は「時」(開始は0〜23、終了は1〜24)
 const DEFAULT_SETTINGS = {
-  pittWorkStart: 7,   pittWorkEnd: 22,   pittOffStart: 7,   pittOffEnd: 22,
-  himejiWorkStart: 7, himejiWorkEnd: 22, himejiOffStart: 7, himejiOffEnd: 22
+  usWorkStart: 7, usWorkEnd: 22, usOffStart: 7, usOffEnd: 22,
+  jpWorkStart: 7, jpWorkEnd: 22, jpOffStart: 7, jpOffEnd: 22
 };
 const STEP_MS = 15 * 60 * 1000;
+const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];
 
 /* ---------- 時刻まわりの計算(画面に依存しない部分) ---------- */
 
@@ -56,6 +75,7 @@ function inRange(h, start, end) {
 
 const pad2 = (n) => String(n).padStart(2, '0');
 const ymd = (y, m, d) => y + '-' + pad2(m) + '-' + pad2(d);
+const isLeap = (y) => (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
 
 /* ---------- 祝日の計算 ---------- */
 
@@ -141,10 +161,11 @@ function japanHolidays(y) {
   // 国民の休日: 前日と翌日が祝日で、日曜でも祝日でもない日
   for (let t = Date.UTC(y, 0, 1); t <= Date.UTC(y, 11, 31); t += 86400000) {
     const c = new Date(t);
-    const key = ymd(c.getUTCFullYear(), c.getUTCMonth() + 1, c.getUTCDate());
+    const cy = c.getUTCFullYear(), cm = c.getUTCMonth() + 1, cd = c.getUTCDate();
+    const key = ymd(cy, cm, cd);
     if (map.has(key) || c.getUTCDay() === 0) continue;
-    const p = addDays(c.getUTCFullYear(), c.getUTCMonth() + 1, c.getUTCDate(), -1);
-    const n = addDays(c.getUTCFullYear(), c.getUTCMonth() + 1, c.getUTCDate(), 1);
+    const p = addDays(cy, cm, cd, -1);
+    const n = addDays(cy, cm, cd, 1);
     if (base.has(ymd(p.year, p.month, p.day)) && base.has(ymd(n.year, n.month, n.day))) {
       map.set(key, '国民の休日');
     }
@@ -165,10 +186,10 @@ function japanHolidays(y) {
   return map;
 }
 
-const holidayCache = { pitt: new Map(), himeji: new Map() };
+const holidayCache = { us: new Map(), jp: new Map() };
 function getHolidays(key, year) {
   const cache = holidayCache[key];
-  if (!cache.has(year)) cache.set(year, key === 'pitt' ? usHolidays(year) : japanHolidays(year));
+  if (!cache.has(year)) cache.set(year, key === 'us' ? usHolidays(year) : japanHolidays(year));
   return cache.get(year);
 }
 
@@ -186,6 +207,21 @@ function dayInfo(key, date) {
   return dayInfoFromParts(key, getParts(date, PLACES[key].tz));
 }
 
+// 今日以降で、最初に来る「平日(月〜金)にあたる祝日」
+function nextWeekdayHoliday(key, now) {
+  const p = getParts(now, PLACES[key].tz);
+  const startUtc = Date.UTC(p.year, p.month - 1, p.day);
+  for (let i = 0; i <= 800; i++) {
+    const t = new Date(startUtc + i * 86400000);
+    const wd = t.getUTCDay();
+    if (wd === 0 || wd === 6) continue;
+    const y = t.getUTCFullYear(), m = t.getUTCMonth() + 1, d = t.getUTCDate();
+    const name = getHolidays(key, y).get(ymd(y, m, d));
+    if (name) return { year: y, month: m, day: d, wd, name, daysLeft: i };
+  }
+  return null;
+}
+
 function hoursFor(key, info, s) {
   const kind = info.off ? 'Off' : 'Work';
   return { start: s[key + kind + 'Start'], end: s[key + kind + 'End'] };
@@ -198,7 +234,7 @@ function regionOk(key, date, s) {
 }
 
 function isGoodTime(date, s) {
-  return regionOk('pitt', date, s) && regionOk('himeji', date, s);
+  return regionOk('us', date, s) && regionOk('jp', date, s);
 }
 
 // 今が電話しやすいか、その時間帯の開始・終了(または次の開始・終了)を探す
@@ -251,16 +287,105 @@ function fmtWithDay(date, now, tz) {
   return dayWord(dayDiff(date, now, tz)) + fmtHM(date, tz);
 }
 
-// 保存データを安全な形に整える(古い形式からの引き継ぎ、不正な値の除去)
+/* ---------- 昼夜(太陽の高さから計算。通信不要) ---------- */
+
+function solarPosition(date, lat, lon) {
+  const rad = Math.PI / 180;
+  const n = date.getTime() / 86400000 + 2440587.5 - 2451545.0; // J2000 からの日数
+  const L = ((280.460 + 0.9856474 * n) % 360 + 360) % 360;
+  const g = (((357.528 + 0.9856003 * n) % 360 + 360) % 360) * rad;
+  const lam = (L + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * rad;
+  const eps = (23.439 - 0.0000004 * n) * rad;
+  const dec = Math.asin(Math.sin(eps) * Math.sin(lam));
+  const ra = Math.atan2(Math.cos(eps) * Math.sin(lam), Math.cos(lam));
+  const gmstDeg = (((18.697374558 + 24.06570982441908 * n) % 24) + 24) % 24 * 15;
+  let ha = (gmstDeg + lon) * rad - ra;
+  ha = Math.atan2(Math.sin(ha), Math.cos(ha)); // -π〜π にそろえる(負=正午前)
+  const la = lat * rad;
+  const elev = Math.asin(Math.sin(la) * Math.sin(dec) + Math.cos(la) * Math.cos(dec) * Math.cos(ha)) / rad;
+  return { elev, ha };
+}
+
+function sunState(date, lat, lon) {
+  const s = solarPosition(date, lat, lon);
+  if (s.elev > -0.833) return { kind: 'day',   icon: '☀️', label: '昼' };
+  if (s.elev > -6)     return s.ha < 0
+    ? { kind: 'dawn', icon: '🌅', label: '明け方' }
+    : { kind: 'dusk', icon: '🌇', label: '夕方' };
+  return { kind: 'night', icon: '🌙', label: '夜' };
+}
+
+/* ---------- イベント(カウントダウン) ---------- */
+
+const makeId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+function isRealDate(s) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(typeof s === 'string' ? s : '');
+  if (!m) return false;
+  const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+  const t = new Date(Date.UTC(y, mo - 1, d));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === d;
+}
+
+function sanitizeEvents(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const e of raw) {
+    if (!e || typeof e !== 'object') continue;
+    const name = typeof e.name === 'string' ? e.name.trim().slice(0, 20) : '';
+    if (!name || !isRealDate(e.date)) continue;
+    out.push({ id: (typeof e.id === 'string' && e.id) ? e.id : makeId(), name, date: e.date, yearly: !!e.yearly });
+    if (out.length >= 20) break;
+  }
+  return out;
+}
+
+// today = { y, m, d }(その人の端末の今日)。次にその日が来るのは何日後か
+function nextOccurrence(ev, today) {
+  const [y, m, d] = ev.date.split('-').map(Number);
+  const base = Date.UTC(today.y, today.m - 1, today.d);
+  const make = (yy, mm, dd) => {
+    const t = new Date(Date.UTC(yy, mm - 1, dd));
+    return { year: yy, month: mm, day: dd, wd: t.getUTCDay(), daysLeft: Math.round((t.getTime() - base) / 86400000) };
+  };
+  if (!ev.yearly) {
+    const o = make(y, m, d);
+    return o.daysLeft >= 0 ? o : null;
+  }
+  for (let yy = today.y; yy <= today.y + 1; yy++) {
+    const dd = (m === 2 && d === 29 && !isLeap(yy)) ? 28 : d; // 2/29 は平年では2/28とする
+    const o = make(yy, m, dd);
+    if (o.daysLeft >= 0) return o;
+  }
+  return null;
+}
+
+function upcomingEvents(events, today) {
+  const list = [];
+  for (const ev of events) {
+    const o = nextOccurrence(ev, today);
+    if (o) list.push(Object.assign({ ev }, o));
+  }
+  list.sort((a, b) => a.daysLeft - b.daysLeft || a.ev.name.localeCompare(b.ev.name));
+  return list;
+}
+
+/* ---------- 設定・都市の整形(保存データを安全な形にする) ---------- */
+
 function sanitizeSettings(raw) {
   const out = Object.assign({}, DEFAULT_SETTINGS);
   if (!raw || typeof raw !== 'object') return out;
   const src = Object.assign({}, raw);
-  // 旧形式(平日・休日の区別なし)からの引き継ぎ
-  for (const r of ['pitt', 'himeji']) {
-    if (src[r + 'Start'] !== undefined && src[r + 'WorkStart'] === undefined) {
-      src[r + 'WorkStart'] = src[r + 'OffStart'] = src[r + 'Start'];
-      src[r + 'WorkEnd'] = src[r + 'OffEnd'] = src[r + 'End'];
+  const OLD = { us: 'pitt', jp: 'himeji' }; // 旧バージョンの項目名
+  for (const k of KEYS) {
+    const o = OLD[k];
+    for (const suf of ['WorkStart', 'WorkEnd', 'OffStart', 'OffEnd']) {
+      if (src[o + suf] !== undefined && src[k + suf] === undefined) src[k + suf] = src[o + suf];
+    }
+    // 最初のバージョン(平日・休日の区別なし)からの引き継ぎ
+    if (src[o + 'Start'] !== undefined && src[k + 'WorkStart'] === undefined) {
+      src[k + 'WorkStart'] = src[k + 'OffStart'] = src[o + 'Start'];
+      src[k + 'WorkEnd'] = src[k + 'OffEnd'] = src[o + 'End'];
     }
   }
   for (const key of Object.keys(DEFAULT_SETTINGS)) {
@@ -269,6 +394,43 @@ function sanitizeSettings(raw) {
     const min = isStart ? 0 : 1;
     const max = isStart ? 23 : 24;
     if (Number.isInteger(v) && v >= min && v <= max) out[key] = v;
+  }
+  return out;
+}
+
+function isValidTz(tz) {
+  if (typeof tz !== 'string' || !tz) return false;
+  try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return true; } catch (e) { return false; }
+}
+
+function sanitizePlace(raw, fallback) {
+  const fb = fallback ? Object.assign({}, fallback) : null;
+  if (!raw || typeof raw !== 'object') return fb;
+  const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 40) : '';
+  const admin = typeof raw.admin === 'string' ? raw.admin.trim().slice(0, 40) : '';
+  const ok = name &&
+    Number.isFinite(raw.lat) && raw.lat >= -90 && raw.lat <= 90 &&
+    Number.isFinite(raw.lon) && raw.lon >= -180 && raw.lon <= 180 &&
+    isValidTz(raw.tz);
+  return ok ? { name, admin, tz: raw.tz, lat: raw.lat, lon: raw.lon } : fb;
+}
+
+function sanitizePlaces(raw) {
+  const r = (raw && typeof raw === 'object') ? raw : {};
+  return {
+    us: sanitizePlace(r.us, DEFAULT_PLACES.us),
+    jp: sanitizePlace(r.jp, DEFAULT_PLACES.jp)
+  };
+}
+
+// 都市検索APIの結果から、指定した国(US または JP)の都市だけを取り出す
+function parseGeocoding(json, countryCode) {
+  const arr = (json && Array.isArray(json.results)) ? json.results : [];
+  const out = [];
+  for (const r of arr) {
+    if (!r || r.country_code !== countryCode) continue;
+    const p = sanitizePlace({ name: r.name, admin: r.admin1 || '', tz: r.timezone, lat: r.latitude, lon: r.longitude }, null);
+    if (p) out.push(p);
   }
   return out;
 }
@@ -297,6 +459,32 @@ if (typeof document !== 'undefined') {
   const $ = (id) => document.getElementById(id);
   const HOUR_KEYS = Object.keys(DEFAULT_SETTINGS);
 
+  function mk(tag, cls, text) {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text !== undefined) el.textContent = text;
+    return el;
+  }
+
+  /* ---------- 保存データの読み書き ---------- */
+  function readJson(key) {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) { return null; }
+  }
+  function writeJson(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* 保存できなくても動作は続く */ }
+  }
+
+  let settings = sanitizeSettings(readJson('settings'));
+  let events = sanitizeEvents(readJson('events'));
+  {
+    const saved = sanitizePlaces(readJson('places'));
+    setPlace('us', saved.us);
+    setPlace('jp', saved.jp);
+  }
+
   /* ---------- 表示モード(ブライト / ダーク) ---------- */
   function currentTheme() {
     return document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
@@ -310,41 +498,99 @@ if (typeof document !== 'undefined') {
     }
   }
 
-  /* ---------- 設定の保存・読み込み ---------- */
-  function loadSettings() {
-    try {
-      const raw = localStorage.getItem('settings');
-      if (raw) return sanitizeSettings(JSON.parse(raw));
-    } catch (e) { /* 保存できない環境ではそのまま初期値を使う */ }
-    return Object.assign({}, DEFAULT_SETTINGS);
-  }
-  function saveSettings(s) {
-    try { localStorage.setItem('settings', JSON.stringify(s)); } catch (e) { /* 無視 */ }
-  }
-  let settings = loadSettings();
-
-  /* ---------- 時計 ---------- */
+  /* ---------- 時計・昼夜 ---------- */
   function renderClocks(now) {
-    for (const key of Object.keys(PLACES)) {
-      const tz = PLACES[key].tz;
-      $('time-' + key).textContent = fmtHM(now, tz);
+    for (const key of KEYS) {
+      const pl = PLACES[key];
+      $('name-' + key).textContent = pl.name;
+      $('time-' + key).textContent = fmtHM(now, pl.tz);
       $('date-' + key).textContent = now.toLocaleDateString('ja-JP', {
-        timeZone: tz, month: 'long', day: 'numeric', weekday: 'short'
+        timeZone: pl.tz, month: 'long', day: 'numeric', weekday: 'short'
       });
       const info = dayInfo(key, now);
       const el = $('daytype-' + key);
       el.textContent = info.text;
       el.className = 'daytype' + (info.off ? ' off' : '');
+
+      const sun = sunState(now, pl.lat, pl.lon);
+      const sunEl = $('sun-' + key);
+      sunEl.textContent = sun.icon;
+      sunEl.setAttribute('aria-label', sun.label);
+      sunEl.setAttribute('title', sun.label);
     }
-    const diffH = (tzOffsetMin(now, PLACES.himeji.tz) - tzOffsetMin(now, PLACES.pitt.tz)) / 60;
-    $('diff').textContent = '姫路はピッツバーグより ' + diffH + ' 時間進んでいます';
+    const diffH = (tzOffsetMin(now, PLACES.jp.tz) - tzOffsetMin(now, PLACES.us.tz)) / 60;
+    $('diff').textContent = PLACES.jp.name + 'は' + PLACES.us.name + 'より ' + diffH + ' 時間進んでいます';
+  }
+
+  /* ---------- 次の平日の祝日・イベント ---------- */
+  function fmtMD(o) {
+    return o.month + '月' + o.day + '日(' + WEEKDAYS[o.wd] + ')';
+  }
+  function daysWord(n) {
+    return n === 0 ? '今日' : (n === 1 ? '明日' : 'あと ' + n + '日');
+  }
+
+  function renderHolidays(now) {
+    for (const key of KEYS) {
+      const li = $('hol-' + key);
+      li.replaceChildren();
+      li.appendChild(mk('span', 'lead', COUNTRY[key].label));
+      const h = nextWeekdayHoliday(key, now);
+      if (!h) {
+        li.appendChild(mk('span', 'what empty', '見つかりません'));
+        continue;
+      }
+      li.appendChild(mk('span', 'what', fmtMD(h) + ' ' + h.name));
+      li.appendChild(mk('span', 'days', daysWord(h.daysLeft)));
+    }
+  }
+
+  function localToday() {
+    const t = new Date();
+    return { y: t.getFullYear(), m: t.getMonth() + 1, d: t.getDate() };
+  }
+
+  function renderEvents() {
+    const ul = $('eventCountdown');
+    ul.replaceChildren();
+    const today = localToday();
+    const list = upcomingEvents(events, today).slice(0, 3);
+    if (!list.length) {
+      const li = mk('li');
+      li.appendChild(mk('span', 'what empty', events.length
+        ? '今後のイベントはありません'
+        : 'イベントは未登録です(設定の「イベント」から追加できます)'));
+      ul.appendChild(li);
+      return;
+    }
+    for (const o of list) {
+      const li = mk('li');
+      li.appendChild(mk('span', 'lead', o.ev.name));
+      const datePart = (o.year !== today.y ? o.year + '年' : '') + fmtMD(o);
+      li.appendChild(mk('span', 'what', datePart + (o.ev.yearly ? ' 毎年' : '')));
+      li.appendChild(mk('span', 'days', daysWord(o.daysLeft)));
+      ul.appendChild(li);
+    }
+  }
+
+  function renderInfo(now) {
+    renderHolidays(now);
+    renderEvents();
   }
 
   /* ---------- 電話しやすい時間帯 ---------- */
+  function fmtRemain(ms) {
+    const totalMin = Math.max(0, Math.round(ms / 60000));
+    const h = Math.floor(totalMin / 60);
+    const m = totalMin % 60;
+    return h > 0 ? h + '時間' + (m ? m + '分' : '') : m + '分';
+  }
+
   function renderCall(now) {
     const w = findWindow(now, settings);
     const status = $('callStatus');
     const next = $('callNext');
+    const us = PLACES.us, jp = PLACES.jp;
 
     if (!w.start) {
       status.textContent = '重なる時間帯がありません';
@@ -355,38 +601,31 @@ if (typeof document !== 'undefined') {
       status.className = 'status good';
       next.innerHTML =
         'あと ' + fmtRemain(w.end - now) + ' ほど(この時間帯の終わり)<br>' +
-        'ピッツバーグ ' + fmtHM(w.start, PLACES.pitt.tz) + '〜' + fmtWithDay(w.end, now, PLACES.pitt.tz) + ' / ' +
-        '姫路 ' + fmtHM(w.start, PLACES.himeji.tz) + '〜' + fmtWithDay(w.end, now, PLACES.himeji.tz);
+        us.name + ' ' + fmtHM(w.start, us.tz) + '〜' + fmtWithDay(w.end, now, us.tz) + ' / ' +
+        jp.name + ' ' + fmtHM(w.start, jp.tz) + '〜' + fmtWithDay(w.end, now, jp.tz);
     } else {
       status.textContent = '今は電話しにくい時間です';
       status.className = 'status';
       next.innerHTML =
         '次の目安(あと ' + fmtRemain(w.start - now) + ')<br>' +
-        'ピッツバーグ ' + fmtWithDay(w.start, now, PLACES.pitt.tz) + '〜' + (w.end ? fmtWithDay(w.end, now, PLACES.pitt.tz) : '') + ' / ' +
-        '姫路 ' + fmtWithDay(w.start, now, PLACES.himeji.tz) + '〜' + (w.end ? fmtWithDay(w.end, now, PLACES.himeji.tz) : '');
+        us.name + ' ' + fmtWithDay(w.start, now, us.tz) + '〜' + (w.end ? fmtWithDay(w.end, now, us.tz) : '') + ' / ' +
+        jp.name + ' ' + fmtWithDay(w.start, now, jp.tz) + '〜' + (w.end ? fmtWithDay(w.end, now, jp.tz) : '');
     }
 
     renderTimeline(now);
 
-    const ip = dayInfo('pitt', now);
-    const ih = dayInfo('himeji', now);
-    const rp = hoursFor('pitt', ip, settings);
-    const rh = hoursFor('himeji', ih, settings);
+    const iu = dayInfo('us', now);
+    const ij = dayInfo('jp', now);
+    const ru = hoursFor('us', iu, settings);
+    const rj = hoursFor('jp', ij, settings);
     $('rangeHint').textContent =
-      '今日の判定条件: ピッツバーグ(' + ip.short + ') ' + rp.start + '〜' + rp.end + '時、' +
-      '姫路(' + ih.short + ') ' + rh.start + '〜' + rh.end + '時(両方に入る時間)';
+      '今日の判定条件: ' + us.name + '(' + iu.short + ') ' + ru.start + '〜' + ru.end + '時、' +
+      jp.name + '(' + ij.short + ') ' + rj.start + '〜' + rj.end + '時(両方に入る時間)';
   }
 
-  function fmtRemain(ms) {
-    const totalMin = Math.max(0, Math.round(ms / 60000));
-    const h = Math.floor(totalMin / 60);
-    const m = totalMin % 60;
-    return h > 0 ? h + '時間' + (m ? m + '分' : '') : m + '分';
-  }
-
-  // 横軸=ピッツバーグ時間の今日 0:00〜24:00。色付きの部分が電話しやすい時間
+  // 横軸=アメリカ側の今日 0:00〜24:00。色付きの部分が電話しやすい時間
   function renderTimeline(now) {
-    const p = getParts(now, PLACES.pitt.tz);
+    const p = getParts(now, PLACES.us.tz);
     const secOfDay = (p.hour * 60 + p.minute) * 60 + p.second;
     const midnight = now.getTime() - secOfDay * 1000;
 
@@ -402,8 +641,8 @@ if (typeof document !== 'undefined') {
 
     $('marker').style.left = (secOfDay / 86400 * 100) + '%';
 
-    for (const key of ['pitt', 'himeji']) {
-      const axis = $(key === 'pitt' ? 'axisPitt' : 'axisHimeji');
+    for (const key of KEYS) {
+      const axis = $(key === 'us' ? 'axisUs' : 'axisJp');
       const frag2 = document.createDocumentFragment();
       for (const h of [0, 6, 12, 18, 24]) {
         const t = new Date(midnight + h * 3600000);
@@ -412,11 +651,7 @@ if (typeof document !== 'undefined') {
         lbl.style.left = (h / 24 * 100) + '%';
         lbl.style.transform = h === 0 ? 'none' : (h === 24 ? 'translateX(-100%)' : 'translateX(-50%)');
         lbl.textContent = fmtHM(t, PLACES[key].tz);
-        if (h === 0 || h === 12) {
-          const small = document.createElement('small');
-          small.textContent = PLACES[key].name;
-          lbl.appendChild(small);
-        }
+        if (h === 0 || h === 12) lbl.appendChild(mk('small', '', PLACES[key].name));
         frag2.appendChild(lbl);
       }
       axis.replaceChildren(frag2);
@@ -428,7 +663,7 @@ if (typeof document !== 'undefined') {
     const pl = PLACES[key];
     const url = 'https://api.open-meteo.com/v1/forecast' +
       '?latitude=' + pl.lat + '&longitude=' + pl.lon +
-      '&current=temperature_2m,weather_code' +
+      '&current=temperature_2m,weather_code,wind_speed_10m&wind_speed_unit=ms' +
       '&daily=temperature_2m_max,temperature_2m_min,weather_code' +
       '&timezone=auto&forecast_days=2';
     const res = await fetch(url);
@@ -437,11 +672,14 @@ if (typeof document !== 'undefined') {
     return {
       t: j.current.temperature_2m,
       code: j.current.weather_code,
+      wind: j.current.wind_speed_10m,
       max: j.daily.temperature_2m_max[0],
       min: j.daily.temperature_2m_min[0],
       tmrMax: j.daily.temperature_2m_max[1],
       tmrMin: j.daily.temperature_2m_min[1],
       tmrCode: j.daily.weather_code[1],
+      lat: pl.lat,
+      lon: pl.lon,
       fetchedAt: Date.now()
     };
   }
@@ -453,34 +691,44 @@ if (typeof document !== 'undefined') {
     const tmr = weatherInfo(w.tmrCode);
     $('temp-' + key).textContent = round(w.t) + '°C';
     $('wlabel-' + key).textContent = info.icon + ' ' + info.label + (isCached ? '(前回の取得分)' : '');
-    $('range-' + key).textContent = '今日 最高 ' + round(w.max) + '°C / 最低 ' + round(w.min) + '°C';
+    $('range-' + key).textContent = '最高 ' + round(w.max) + '°C / 最低 ' + round(w.min) + '°C';
+    $('wind-' + key).textContent = (typeof w.wind === 'number')
+      ? '風速 ' + (Math.round(w.wind * 10) / 10).toFixed(1) + ' m/s'
+      : '';
     $('tomorrow-' + key).textContent = '明日 ' + tmr.icon + ' ' + tmr.label + ' ' + round(w.tmrMax) + '° / ' + round(w.tmrMin) + '°';
   }
 
+  function clearWeather(key) {
+    $('temp-' + key).textContent = '--°C';
+    $('wlabel-' + key).textContent = '取得中';
+    $('range-' + key).textContent = '';
+    $('wind-' + key).textContent = '';
+    $('tomorrow-' + key).textContent = '';
+  }
+
+  // 前回の天気は、同じ場所のものだけ使う
   function loadCachedWeather(key) {
-    try {
-      const raw = localStorage.getItem('weather-' + key);
-      return raw ? JSON.parse(raw) : null;
-    } catch (e) { return null; }
+    const c = readJson('weather-' + key);
+    if (c && c.lat === PLACES[key].lat && c.lon === PLACES[key].lon && typeof c.t === 'number') return c;
+    return null;
   }
 
   let lastWeatherOk = null;
 
   async function refreshWeather() {
     let anyOk = false;
-    await Promise.all(Object.keys(PLACES).map(async (key) => {
+    await Promise.all(KEYS.map(async (key) => {
       try {
         const w = await fetchWeather(key);
-        try { localStorage.setItem('weather-' + key, JSON.stringify(w)); } catch (e) { /* 無視 */ }
+        // 取得中に都市が変わっていたら、古い結果は使わない
+        if (w.lat !== PLACES[key].lat || w.lon !== PLACES[key].lon) return;
+        writeJson('weather-' + key, w);
         renderWeather(key, w, false);
         anyOk = true;
       } catch (e) {
         const cached = loadCachedWeather(key);
-        if (cached) {
-          renderWeather(key, cached, true);
-        } else {
-          $('wlabel-' + key).textContent = '取得できませんでした';
-        }
+        if (cached) renderWeather(key, cached, true);
+        else $('wlabel-' + key).textContent = '取得できませんでした';
       }
     }));
     if (anyOk) lastWeatherOk = new Date();
@@ -489,23 +737,33 @@ if (typeof document !== 'undefined') {
 
   function renderUpdated() {
     $('updated').textContent = lastWeatherOk
-      ? '天気の更新: ' + fmtHM(lastWeatherOk, PLACES.himeji.tz) + '(日本時間)/ 30分ごとに自動更新'
+      ? '天気の更新: ' + fmtHM(lastWeatherOk, PLACES.jp.tz) + '(' + PLACES.jp.name + '時間)/ 30分ごとに自動更新'
       : '天気は通信できたときに更新されます';
   }
 
-  /* ---------- 設定画面 ---------- */
+  /* ---------- 設定画面: 共通 ---------- */
+  function placeLabel(p) { return p.name + (p.admin ? '(' + p.admin + ')' : ''); }
+
   function fillSettingsForm() {
     for (const key of HOUR_KEYS) $(key).value = settings[key];
     $('themeLight').checked = currentTheme() === 'light';
     $('themeDark').checked = currentTheme() === 'dark';
+    for (const key of KEYS) {
+      $('cityName-' + key).textContent = placeLabel(PLACES[key]);
+      $('rowLabel-' + key).textContent = PLACES[key].name;
+    }
     $('settingsError').textContent = '';
+    $('evError').textContent = '';
+    renderEventList();
   }
   function openSettings() {
     fillSettingsForm();
+    closeCitySearch();
     $('settingsPanel').hidden = false;
   }
   function closeSettings() { $('settingsPanel').hidden = true; }
 
+  /* ---------- 設定画面: 電話してよい時間 ---------- */
   function validInt(v, min, max) {
     return /^\d+$/.test(String(v).trim()) && Number(v) >= min && Number(v) <= max;
   }
@@ -522,16 +780,127 @@ if (typeof document !== 'undefined') {
       next[key] = Number(v);
     }
     settings = next;
-    saveSettings(settings);
+    writeJson('settings', settings);
     closeSettings();
     tick(true);
   }
 
   function onReset() {
     settings = Object.assign({}, DEFAULT_SETTINGS);
-    saveSettings(settings);
+    writeJson('settings', settings);
     fillSettingsForm();
     tick(true);
+  }
+
+  /* ---------- 設定画面: 都市(日本・アメリカのみ) ---------- */
+  let searchCountry = null;
+
+  function openCitySearch(key) {
+    searchCountry = key;
+    $('citySearch').hidden = false;
+    $('citySearchTitle').textContent = COUNTRY[key].label + '側の都市を検索します(' +
+      (key === 'us' ? '英語で入力してください。例: Pittsburgh' : '日本語でも英語でも検索できます。例: 姫路') + ')';
+    $('cityQuery').value = '';
+    $('cityResults').replaceChildren();
+    $('cityMsg').textContent = '';
+    $('cityQuery').focus();
+  }
+  function closeCitySearch() {
+    searchCountry = null;
+    $('citySearch').hidden = true;
+  }
+
+  async function runCitySearch() {
+    const key = searchCountry;
+    if (!key) return;
+    const q = $('cityQuery').value.trim();
+    const msg = $('cityMsg');
+    const list = $('cityResults');
+    list.replaceChildren();
+    if (!q) { msg.textContent = '都市名を入力してください。'; return; }
+    msg.textContent = '検索中…';
+    try {
+      const url = 'https://geocoding-api.open-meteo.com/v1/search?name=' + encodeURIComponent(q) +
+        '&count=10&language=ja&format=json&countryCode=' + COUNTRY[key].code;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const places = parseGeocoding(await res.json(), COUNTRY[key].code);
+      if (key !== searchCountry) return; // 検索中に対象が切り替わった
+      if (!places.length) {
+        msg.textContent = key === 'us'
+          ? '見つかりませんでした。英語の都市名で試してください。'
+          : '見つかりませんでした。漢字・ひらがな・ローマ字など、別の表記で試してください。';
+        return;
+      }
+      msg.textContent = '';
+      for (const p of places) {
+        const li = mk('li');
+        const b = mk('button', '', placeLabel(p));
+        b.type = 'button';
+        b.addEventListener('click', () => choosePlace(key, p));
+        li.appendChild(b);
+        list.appendChild(li);
+      }
+    } catch (e) {
+      msg.textContent = '通信できませんでした。電波の良い場所で、もう一度お試しください。';
+    }
+  }
+
+  function choosePlace(key, place) {
+    setPlace(key, place);
+    writeJson('places', { us: PLACES.us, jp: PLACES.jp });
+    try { localStorage.removeItem('weather-' + key); } catch (e) { /* 無視 */ }
+    closeCitySearch();
+    fillSettingsForm();
+    clearWeather(key);
+    tick(true);
+    refreshWeather();
+  }
+
+  /* ---------- 設定画面: イベント ---------- */
+  function renderEventList() {
+    const ul = $('eventList');
+    ul.replaceChildren();
+    if (!events.length) {
+      ul.appendChild(mk('li', 'hint', 'まだ登録がありません。'));
+      return;
+    }
+    const today = localToday();
+    const sorted = events.slice().sort((a, b) => a.date.localeCompare(b.date));
+    for (const ev of sorted) {
+      const li = mk('li');
+      const box = mk('div', 'evn', ev.name);
+      const expired = !ev.yearly && !nextOccurrence(ev, today);
+      box.appendChild(mk('small', '', ev.date.replace(/-/g, '/') + (ev.yearly ? '(毎年)' : '') + (expired ? '(終了)' : '')));
+      li.appendChild(box);
+      const del = mk('button', '', '削除');
+      del.type = 'button';
+      del.addEventListener('click', () => {
+        events = events.filter((e) => e.id !== ev.id);
+        writeJson('events', events);
+        renderEventList();
+        renderEvents();
+      });
+      li.appendChild(del);
+      ul.appendChild(li);
+    }
+  }
+
+  function onAddEvent() {
+    const name = $('evName').value.trim();
+    const date = $('evDate').value;
+    const err = $('evError');
+    if (!name) { err.textContent = '名前を入力してください。'; return; }
+    if (!isRealDate(date)) { err.textContent = '日付を選んでください。'; return; }
+    if (events.length >= 20) { err.textContent = '登録できるのは20件までです。不要なものを削除してください。'; return; }
+    events.push({ id: makeId(), name: name.slice(0, 20), date, yearly: $('evYearly').checked });
+    writeJson('events', events);
+    $('evName').value = '';
+    $('evDate').value = '';
+    $('evYearly').checked = false;
+    err.textContent = '';
+    renderEventList();
+    renderEvents();
   }
 
   /* ---------- 定期更新 ---------- */
@@ -543,6 +912,7 @@ if (typeof document !== 'undefined') {
     if (force || minute !== lastMinute) {
       lastMinute = minute;
       renderCall(now);
+      renderInfo(now);
     }
   }
 
@@ -556,9 +926,16 @@ if (typeof document !== 'undefined') {
   for (const id of ['themeLight', 'themeDark']) {
     $(id).addEventListener('change', (e) => { if (e.target.checked) applyTheme(e.target.value, true); });
   }
+  for (const btn of document.querySelectorAll('.cityBtn')) {
+    btn.addEventListener('click', () => openCitySearch(btn.getAttribute('data-country')));
+  }
+  $('citySearchBtn').addEventListener('click', runCitySearch);
+  $('cityQuery').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); runCitySearch(); } });
+  $('cityCancel').addEventListener('click', closeCitySearch);
+  $('evAdd').addEventListener('click', onAddEvent);
 
   // 前回の天気があれば、通信を待たずに先に表示
-  for (const key of Object.keys(PLACES)) {
+  for (const key of KEYS) {
     const cached = loadCachedWeather(key);
     if (cached) renderWeather(key, cached, true);
   }
@@ -579,7 +956,9 @@ if (typeof document !== 'undefined') {
 
 if (typeof module !== 'undefined') {
   module.exports = {
-    PLACES, DEFAULT_SETTINGS, getParts, tzOffsetMin, inRange, isGoodTime, findWindow, fmtHM,
-    weatherInfo, usHolidays, japanHolidays, dayInfo, sanitizeSettings, easterSunday
+    PLACES, DEFAULT_PLACES, DEFAULT_SETTINGS, setPlace, getParts, tzOffsetMin, inRange, isGoodTime, findWindow, fmtHM,
+    weatherInfo, usHolidays, japanHolidays, dayInfo, nextWeekdayHoliday, sanitizeSettings, easterSunday,
+    solarPosition, sunState, isRealDate, sanitizeEvents, nextOccurrence, upcomingEvents,
+    sanitizePlace, sanitizePlaces, parseGeocoding
   };
 }

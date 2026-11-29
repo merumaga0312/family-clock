@@ -93,7 +93,20 @@ button.primary {
   letter-spacing: 0.02em;
   font-variant-numeric: tabular-nums;
 }
-.sun { font-size: 20px; line-height: 1; }
+/* 昼夜の表示: 天気の絵文字と区別するため、文字入りの小さなラベルにしている */
+.sun {
+  flex: none;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 5px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.sun.day   { background: #fde68a; color: #5b4600; }
+.sun.dawn  { background: #fbcfa8; color: #6a3a10; }
+.sun.dusk  { background: #f4b6c6; color: #6b2038; }
+.sun.night { background: #34426b; color: #e8eef5; }
 .date { font-size: 13px; color: var(--sub); margin-top: 2px; }
 .daytype { font-size: 12px; color: var(--sub); margin: 2px 0 10px; min-height: 1.3em; }
 .daytype.off { color: var(--marker); font-weight: 600; }

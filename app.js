@@ -12,8 +12,8 @@
 
 const KEYS = ['us', 'jp'];
 const COUNTRY = {
-  us: { label: 'アメリカ', code: 'US' },
-  jp: { label: '日本',     code: 'JP' }
+  us: { label: 'アメリカ', side: 'アメリカ側', code: 'US' },
+  jp: { label: '日本',     side: '日本側',     code: 'JP' }
 };
 
 // 初期の都市(設定で変更できます)
@@ -308,11 +308,11 @@ function solarPosition(date, lat, lon) {
 
 function sunState(date, lat, lon) {
   const s = solarPosition(date, lat, lon);
-  if (s.elev > -0.833) return { kind: 'day',   icon: '☀️', label: '昼' };
+  if (s.elev > -0.833) return { kind: 'day',   short: '昼', label: '昼' };
   if (s.elev > -6)     return s.ha < 0
-    ? { kind: 'dawn', icon: '🌅', label: '明け方' }
-    : { kind: 'dusk', icon: '🌇', label: '夕方' };
-  return { kind: 'night', icon: '🌙', label: '夜' };
+    ? { kind: 'dawn', short: '朝', label: '明け方' }
+    : { kind: 'dusk', short: '夕', label: '夕方' };
+  return { kind: 'night', short: '夜', label: '夜' };
 }
 
 /* ---------- イベント(カウントダウン) ---------- */
@@ -514,7 +514,8 @@ if (typeof document !== 'undefined') {
 
       const sun = sunState(now, pl.lat, pl.lon);
       const sunEl = $('sun-' + key);
-      sunEl.textContent = sun.icon;
+      sunEl.textContent = sun.short;
+      sunEl.className = 'sun ' + sun.kind;
       sunEl.setAttribute('aria-label', sun.label);
       sunEl.setAttribute('title', sun.label);
     }
@@ -590,7 +591,9 @@ if (typeof document !== 'undefined') {
     const w = findWindow(now, settings);
     const status = $('callStatus');
     const next = $('callNext');
-    const us = PLACES.us, jp = PLACES.jp;
+    // 電話しやすい時間帯の表示は、都市名ではなく「アメリカ側」「日本側」で表す
+    const us = { name: COUNTRY.us.side, tz: PLACES.us.tz };
+    const jp = { name: COUNTRY.jp.side, tz: PLACES.jp.tz };
 
     if (!w.start) {
       status.textContent = '重なる時間帯がありません';
@@ -651,7 +654,7 @@ if (typeof document !== 'undefined') {
         lbl.style.left = (h / 24 * 100) + '%';
         lbl.style.transform = h === 0 ? 'none' : (h === 24 ? 'translateX(-100%)' : 'translateX(-50%)');
         lbl.textContent = fmtHM(t, PLACES[key].tz);
-        if (h === 0 || h === 12) lbl.appendChild(mk('small', '', PLACES[key].name));
+        if (h === 0 || h === 12) lbl.appendChild(mk('small', '', COUNTRY[key].side));
         frag2.appendChild(lbl);
       }
       axis.replaceChildren(frag2);
@@ -737,7 +740,7 @@ if (typeof document !== 'undefined') {
 
   function renderUpdated() {
     $('updated').textContent = lastWeatherOk
-      ? '天気の更新: ' + fmtHM(lastWeatherOk, PLACES.jp.tz) + '(' + PLACES.jp.name + '時間)/ 30分ごとに自動更新'
+      ? '天気の更新: ' + fmtHM(lastWeatherOk, PLACES.jp.tz) + '(日本時間)/ 30分ごとに自動更新'
       : '天気は通信できたときに更新されます';
   }
 
@@ -750,7 +753,6 @@ if (typeof document !== 'undefined') {
     $('themeDark').checked = currentTheme() === 'dark';
     for (const key of KEYS) {
       $('cityName-' + key).textContent = placeLabel(PLACES[key]);
-      $('rowLabel-' + key).textContent = PLACES[key].name;
     }
     $('settingsError').textContent = '';
     $('evError').textContent = '';

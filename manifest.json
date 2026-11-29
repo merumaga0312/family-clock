@@ -1,6 +1,6 @@
 {
-  "name": "家族時計",
-  "short_name": "家族時計",
+  "name": "日米家族時計",
+  "short_name": "日米家族時計",
   "description": "姫路とピッツバーグの時刻・気温・電話しやすい時間帯",
   "lang": "ja",
   "start_url": "./",

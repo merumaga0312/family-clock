@@ -1,7 +1,7 @@
 'use strict';
 
 // アプリの中身を更新したら、このバージョン番号を上げると、スマホ側のキャッシュが入れ替わります
-const CACHE = 'family-clock-v3';
+const CACHE = 'family-clock-v3-1';
 const ASSETS = [
   './',
   './index.html',
